@@ -1,0 +1,92 @@
+import streamlit as st
+import pandas as pd
+
+# Configuración visual de la App
+st.set_page_config(page_title="Shooting Analyst PRO", layout="wide")
+
+# --- LÓGICA MATEMÁTICA CORREGIDA ---
+def calcular_puntuacion_pro(row, equipo_stats):
+    """
+    Aplica normalización para evitar que métricas grandes (posesión) 
+    opaquen métricas pequeñas (goles).
+    """
+    # 1. Normalización Individual (Escala 0-10)
+    # Definimos techos realistas: 5 tiros/partido, 1 gol/partido, 35% conversión
+    norm_tiros = min((row['tiros_partido'] / 5) * 10, 10)
+    norm_goles = min((row['goles'] / 1) * 10, 10)
+    norm_conv = min((row['conv_pct'] / 35) * 10, 10)
+    forma = row['forma']  # Ya asumimos escala 1-10
+    
+    rend_individual = (norm_tiros * 0.4) + (norm_goles * 0.3) + (norm_conv * 0.15) + (forma * 0.15)
+    
+    # 2. Normalización Colectiva (Escala 0-10)
+    norm_pos = (equipo_stats['posesion'] / 100) * 10
+    norm_tiros_eq = min((equipo_stats['tiros_equipo'] / 20) * 10, 10)
+    
+    rend_colectivo = (norm_pos * 0.5) + (norm_tiros_eq * 0.5)
+    
+    # 3. Ponderación Final (65% Ind / 35% Col)
+    final = (rend_individual * 0.65) + (rend_colectivo * 0.35)
+    return round(final, 2)
+
+# --- INTERFAZ DE USUARIO ---
+st.title("⚽ Analizador de Rematadores")
+st.markdown("---")
+
+# Sidebar para datos de equipo (Simulando entrada de datos colectivos)
+st.sidebar.header("📊 Estadísticas Colectivas")
+pos_local = st.sidebar.slider("Posesión Local (%)", 30, 70, 52)
+tiros_local = st.sidebar.slider("Tiros/partido Local", 5, 25, 12)
+
+# Selección de Partido
+c1, c2 = st.columns(2)
+with c1:
+    equipo_local = st.selectbox("Local", ["Millonarios", "Atlético Nacional", "Junior", "Santa Fe"])
+with c2:
+    equipo_visitante = st.selectbox("Visitante", ["Pereira", "Once Caldas", "Medellín", "Bucaramanga"])
+
+# Filtros y Búsqueda
+st.markdown("### 🔍 Filtros de Jugadores")
+tab, search_col = st.columns([1, 2])
+with tab:
+    filtro_tab = st.radio("Pestaña:", ["Todos", "Local", "Visitante"], horizontal=True)
+with search_col:
+    nombre_buscar = st.text_input("Buscar por nombre...")
+
+# --- DATASET DE EJEMPLO ---
+# En una fase avanzada, estos datos vendrían de una API o Excel.
+data = [
+    {"nombre": "Leonardo Castro", "equipo": "Millonarios", "tiros_partido": 3.8, "goles": 0.6, "conv_pct": 18, "forma": 8.2},
+    {"nombre": "Carlos Bacca", "equipo": "Junior", "tiros_partido": 3.1, "goles": 0.7, "conv_pct": 22, "forma": 7.5},
+    {"nombre": "Hugo Rodallega", "equipo": "Santa Fe", "tiros_partido": 4.2, "goles": 0.5, "conv_pct": 15, "forma": 9.0},
+]
+df = pd.DataFrame(data)
+
+# Aplicar lógica corregida
+stats_equipo = {"posesion": pos_local, "tiros_equipo": tiros_local}
+df['Puntuación Total'] = df.apply(lambda x: calcular_puntuacion_pro(x, stats_equipo), axis=1)
+
+# --- FILTRADO FINAL ---
+if filtro_tab == "Local":
+    df = df[df['equipo'] == equipo_local]
+elif filtro_tab == "Visitante":
+    df = df[df['equipo'] == equipo_visitante]
+
+if nombre_buscar:
+    df = df[df['nombre'].str.contains(nombre_buscar, case=False)]
+
+# --- RENDERIZADO DE RESULTADOS ---
+if not df.empty:
+    # Resaltar MVP
+    mvp = df.loc[df['Puntuación Total'].idxmax()]
+    st.info(f"💡 **Recomendación:** {mvp['nombre']} es el jugador con mayor probabilidad de remate ({mvp['Puntuación Total']} pts).")
+
+    # Tabla con Estilo
+    st.dataframe(
+        df.sort_values(by="Puntuación Total", ascending=False)
+        .style.background_gradient(subset=['Puntuación Total'], cmap='Greens')
+        .format({'conv_pct': '{:.1f}%', 'Puntuación Total': '{:.2f}'}),
+        use_container_width=True
+    )
+else:
+    st.warning("No hay datos disponibles para la selección actual.")
